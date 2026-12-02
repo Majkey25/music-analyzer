@@ -65,6 +65,7 @@ The app processes audio on your computer without an account or remote storage. I
 uv sync --locked
 uv run ruff check
 uv run pyright
+uv run ty check studio tests
 uv run python -m unittest discover -s tests
 uv run python -m tests.model_checks
 uv run playwright install chromium

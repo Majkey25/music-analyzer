@@ -28,6 +28,7 @@ jobs:
       - run: uv sync --locked --extra separation
       - run: uv run --no-sync ruff check
       - run: uv run --no-sync pyright
+      - run: uv run --no-sync ty check studio tests
       - run: uv run --no-sync python -m unittest discover -s tests
       - run: uv run --no-sync python -m tests.model_checks
       - if: runner.os == 'Linux'
