@@ -20,7 +20,12 @@ dependencies = [
 separation = ["demucs-infer", "torch==2.8.0", "torchaudio==2.8.0"]
 
 [dependency-groups]
-dev = ["pyright", "ruff", "playwright"]
+dev = [
+    "pyright",
+    "ruff",
+    "playwright",
+    "ty==1.0.0",
+]
 
 [tool.uv]
 package = false

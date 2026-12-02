@@ -6,7 +6,7 @@ import struct
 import wave
 import zipfile
 import zlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from io import BufferedReader, BytesIO, FileIO
 from pathlib import Path
@@ -44,7 +44,7 @@ def _remove_created(path: Path, identity: os.stat_result) -> None:
 
 
 @contextmanager
-def _input(path: Path) -> Iterator[BinaryIO]:
+def _input(path: Path) -> Generator[BinaryIO]:
     before = path.lstat()
     if not _regular(before):
         raise _ArchiveError("Choose a regular file.")
@@ -156,10 +156,10 @@ def write_archive(destination: Path, manifest: Mapping[str, object], media: Mapp
 class _ZipReader(BufferedReader):
     # ZipFile reads the entire central directory before exposing member metadata.
     # Nine headers with maximum-length names, comments and extra fields fit in 2 MiB.
-    def read(self, size: int = -1, /) -> bytes:
-        if size > 2 * _BLOCK:
+    def read(self, size: int | None = -1, /) -> bytes:
+        if size is not None and size > 2 * _BLOCK:
             raise _ArchiveError(_INVALID)
-        return super().read(size if size >= 0 else 2 * _BLOCK)
+        return super().read(size if size is not None and size >= 0 else 2 * _BLOCK)
 
 
 def _members(archive: zipfile.ZipFile, stream: BinaryIO) -> dict[str, zipfile.ZipInfo]:
