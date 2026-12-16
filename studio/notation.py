@@ -312,15 +312,18 @@ def musicxml(
 
     tempos = {grid(t): bpm for t, bpm in zip(clock.times, clock.bpms)}
     meters = {grid(t): sig for t, sig in _meters(meter).items()}
-    grouped: dict[tuple[int, int, int], dict[int, int]] = defaultdict(dict)
+    grouped: dict[tuple[int, int, int], dict[tuple[int, int], int]] = defaultdict(dict)
     length = max(max(tempos), max(meters)) + 1
     for identity, note in enumerate(notes):
-        if tab_positions is not None and tab_positions[identity] is None:
+        placement = tab_positions[identity] if tab_positions is not None else None
+        if tab_positions is not None and placement is None:
             continue
         start = grid(note["start"])
         end = max(start + _DIVISIONS // 4, grid(note["end"]))
         staff = 2 if piano and note["pitch"] < 60 else 1
-        grouped[start, end, staff].setdefault(note["pitch"], identity)
+        # A unison played on two strings has two distinct TAB attacks.
+        string = placement["string"] if placement is not None else -1
+        grouped[start, end, staff].setdefault((note["pitch"], string), identity)
         length = max(length, end)
 
     root = ET.Element("score-partwise", version="4.0")
@@ -344,7 +347,7 @@ def musicxml(
         if lane is None:
             lane = []
             lanes.append(lane)
-        lane.append((start, end, sorted(pitches.items())))
+        lane.append((start, end, [(pitch, i) for (pitch, _), i in sorted(pitches.items())]))
     positions: dict[int, int] = defaultdict(int)
     bass = bool(notes) and median(n["pitch"] for n in notes) < 60
     start = 0

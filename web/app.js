@@ -139,13 +139,15 @@ async function waitForWork(snapshot) {
 
 function revealSelectedTrack() {
   const list = $("tracks");
-  if (list.scrollWidth <= list.clientWidth) return;
+  if (list.scrollWidth <= list.clientWidth && list.scrollHeight <= list.clientHeight) return;
   const selected = list.querySelector('[aria-pressed="true"]')?.closest("li");
   if (!selected) return;
   const card = selected.getBoundingClientRect(), strip = list.getBoundingClientRect();
   if (card.left < strip.left || card.right > strip.right) {
     list.scrollLeft += card.left - strip.left;
   }
+  if (card.top < strip.top) list.scrollTop += card.top - strip.top;
+  else if (card.bottom > strip.bottom) list.scrollTop += card.bottom - strip.bottom;
 }
 new ResizeObserver(revealSelectedTrack).observe($("tracks"));
 
@@ -853,7 +855,13 @@ async function drawScore(atCursor) {
     syncLoop();
     positionChanged(transport.position, transport.playing);
   } catch (error) {
-    if (error.name !== "AbortError") throw error;
+    if (controller.signal.aborted || error.name === "AbortError") return;
+    // The take is already in the session. Keep it editable if engraving fails.
+    view = "roll";
+    sheetMeasures = [];
+    moveSheetCursor = null;
+    await render();
+    showError(`The score could not be drawn. Showing timed notes. ${error.message}`);
   } finally {
     if (scoreRequest === controller) {
       $("score-loading").hidden = true;
@@ -1335,7 +1343,7 @@ for (const id of ["volume", "metronome-volume"]) {
   };
 }
 $("pdf").onclick = guarded(printScore);
-document.addEventListener("keydown", guarded(async event => {
+document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
       $("play").disabled || $("studio").hidden || document.querySelector("dialog[open]") ||
       event.target.closest("input, select, textarea, summary, a, [contenteditable]")) return;
@@ -1345,17 +1353,20 @@ document.addEventListener("keydown", guarded(async event => {
     if (!event.repeat) $("play").click();
   } else if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
     event.preventDefault();
-    const forward = event.key === "ArrowRight";
-    const steps = event.shiftKey ? beats : bars;
-    const here = transport.position;
-    const to = forward ? steps.find(t => t.time > here + .02) : steps.findLast(t => t.time < here - .02);
-    transport.seek(to?.time ?? (forward ? transport.duration : 0));
-    page = pageFor(transport.position);
-    if (isSheet() && sheetMeasures.some(m => transport.position >= m.start && transport.position < m.end)) {
-      editTable(localNotes(pages[page]));
-    } else await render(true);
+    seekStep(event);
   }
-}));
+});
+const seekStep = guarded(async event => {
+  const forward = event.key === "ArrowRight";
+  const steps = event.shiftKey ? beats : bars;
+  const here = transport.position;
+  const to = forward ? steps.find(t => t.time > here + .02) : steps.findLast(t => t.time < here - .02);
+  transport.seek(to?.time ?? (forward ? transport.duration : 0));
+  page = pageFor(transport.position);
+  if (isSheet() && sheetMeasures.some(m => transport.position >= m.start && transport.position < m.end)) {
+    editTable(localNotes(pages[page]));
+  } else await render(true);
+});
 function setSpeed(value) {
   transport.rate(value);
   for (const button of $("speed").querySelectorAll("button")) {
@@ -1454,6 +1465,7 @@ setupAssistant({
       }
       return note;
     });
+    clicks.cancel();
     transport.pause();
     return { target: track.id, config, notes: draft, audio: source ? sourceURL(source) + "?download=1" : null,
       duration: track.wave?.duration ?? (source && monitor?.id === source ? audioWave?.duration : null) };

@@ -56,7 +56,8 @@ export function setupAssistant({ context, request, apply, download }) {
         (config.tuning && config.frets !== data.frets))) {
         throw Error("The instrument or tuning differs from your selection. Use the header from the prompt.");
       }
-      const result = await request("/api/assistant/preview", data);
+      // The session owns the beat grid for an appended take.
+      const result = await request("/api/assistant/preview", { ...data, ...config });
       if (turn !== revision) return;
       if (duration && result.end > duration + .05) throw Error("Notes extend past the recording. Use seconds, not milliseconds.");
       const title = document.createElement("strong");

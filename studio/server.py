@@ -605,14 +605,18 @@ def create_app(root: Path) -> Flask:
         data = payload()
         take = read_assisted_track(data)
         notes = take.notes or []
+        end = max(note["end"] for note in notes)
+        if id is None:
+            tempo, meter = parse_grid(data)
+            phase = number(data.get("phase", 0), 0, 3600, "First beat")
+            if phase >= end:
+                raise ValueError("All notes end before the first beat. Check the phase and note times in seconds.")
         if request.path.endswith("/preview"):
             return jsonify(instrument=take.mode, count=len(notes), setup=take.setup,
-                           start=notes[0]["start"], end=max(note["end"] for note in notes),
+                           start=notes[0]["start"], end=end,
                            sample=notes[:6])
         with lock:
             if id is None:
-                tempo, meter = parse_grid(data)
-                phase = number(data.get("phase", 0), 0, 3600, "First beat")
                 project = create_project("Imported transcription")
                 project.tempo, project.meter, project.phase = tempo, meter, phase
                 project.status, project.message, project.timing = "ready", "", "Imported rhythm"
@@ -626,7 +630,7 @@ def create_app(root: Path) -> Flask:
                 take.reference = original.id if original.path else original.reference or project.source
                 if take.reference:
                     wave = track_for(project, take.reference).wave
-                    if wave and max(note["end"] for note in notes) > wave.duration + .05:
+                    if wave and end > wave.duration + .05:
                         raise ValueError("The notes extend past the recording. Use seconds from the start of the file.")
             take.title += f" {1 + sum(t.method == take.method for t in project.tracks)}"
             project.tracks.append(take)

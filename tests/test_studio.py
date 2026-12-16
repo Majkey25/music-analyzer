@@ -143,6 +143,24 @@ class HttpTests(unittest.TestCase):
                          [("note_on", 9, 0), ("note_off", 9, 480),
                           ("note_on", 9, 0), ("note_off", 9, 960)])
 
+    def test_unison_chord_keeps_both_strings_and_their_techniques(self):
+        data = {
+            "mode": "bass", "notes": [note(33, 0, .5), {**note(33, 0, .5), "head": "ghost"}],
+            "tempo": [{"time": 0, "bpm": 120}],
+            "meter": [{"time": 0, "numerator": 4, "denominator": 4}],
+            "tuning": [28, 33, 38, 43],
+            "positions": [{"string": 0, "fret": 5}, {"string": 1, "fret": 0}],
+        }
+        xml = ET.fromstring(self.client.post("/api/export/musicxml", json=data).data)
+        self.assertEqual([x.text for x in xml.findall(".//technical/string")], ["4", "3"])
+        screen = self.client.post("/api/export/score", json=data).get_json()["svg"]
+        printed = self.client.post("/api/export/print", json=data).get_json()["pages"][0]
+        for svg in (screen, printed):
+            root = ET.fromstring(svg)
+            ns = {"s": "http://www.w3.org/2000/svg"}
+            frets = [mark.text for mark in root.findall(".//s:g[@class='note']/s:text/s:tspan", ns)]
+            self.assertCountEqual(frets, ["5", "(0)"])
+
     def test_tablature_techniques_are_rendered_for_screen_and_print(self):
         data = {
             "mode": "bass", "notes": [
@@ -183,6 +201,7 @@ class HttpTests(unittest.TestCase):
         before = self.client.get(f"{base}/tracks/{original}").get_json()
         answer = {
             "target": original, "instrument": "bass", "version": 1, "frets": 24,
+            "tempo": project["tempo"], "meter": project["meter"], "phase": 0,
             "tuning": [17, 24, 29, 34, 39], "notes": [
                 {"start": .5, "end": 1, "string": 3, "fret": 0, "slideIn": "up"},
                 {"start": 0, "end": .5, "string": 2, "fret": 5, "head": "ghost"},
@@ -200,9 +219,11 @@ class HttpTests(unittest.TestCase):
             "active": active, "edits": {}, "tempo": project["tempo"], "meter": project["meter"], "phase": 0,
         }))
         with self.client.get(f"{base}/download") as download:
-            restored = self.wait_for(self.client.post("/api/restore", data={
+            upload = self.client.post("/api/restore", data={
                 "project": (BytesIO(download.data), "saved.zip"),
-            }))
+            })
+            upload.request.input_stream.close()
+            restored = self.wait_for(upload)
         part = self.client.get(f"/api/projects/{restored['id']}/tracks/{active}").get_json()
         self.assertEqual(part["reference"], original)
         self.assertEqual(part["setup"], preview["setup"])
@@ -217,6 +238,10 @@ class HttpTests(unittest.TestCase):
             "meter": [{"time": 0, "numerator": 4, "denominator": 4}],
         }
         row = {"start": 0, "end": .5, "string": 1, "fret": 0}
+        for action in ("preview", "new"):
+            response = self.client.post(f"/api/assistant/{action}", json={**base, "phase": 1.5, "notes": [row]})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("first beat", response.get_json()["error"])
         for change in ({"pitch": 29}, {"string": 0}, {"fret": 25}, {"end": 0}, {"velocity": True},
                        {"string": 3}, {"head": "fake"}, {"start": "0"}):
             rejected = self.client.post("/api/assistant/new", json={**base, "notes": [{**row, **change}]})
