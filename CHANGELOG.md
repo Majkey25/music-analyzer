@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 | 2026-12-16
+
+* Released the application under the MIT License. Third-party components retain their own terms.
+* Added a local transcription workflow and a prompt-based workflow with validated JSON, alternative tracks and saved audio references.
+* Added first-audio-stream import from M4A, MP4, MOV and WebM, with a 512 MiB request limit.
+* Reduced false bass attacks during releases and sustained notes in compressed audio.
+* Updated the dashboard, track navigation, practice controls, dark mode and mobile layout. Added an English Windows launcher.
 
 * Simpler bass and guitar tablature on screen and in PDF. Straight eighths in 4/4 are grouped in fours, and the shorter rhythm row keeps rests and beams away from the fret numbers.
 

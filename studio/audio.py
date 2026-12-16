@@ -12,7 +12,10 @@ from scipy.signal import find_peaks, stft
 
 from .notation import Note
 
-AUDIO_FORMATS = {".wav": "wav", ".mp3": "mp3", ".flac": "flac"}
+AUDIO_FORMATS = {
+    ".wav": "wav", ".mp3": "mp3", ".flac": "flac",
+    ".m4a": "mov", ".mp4": "mov", ".mov": "mov", ".webm": "matroska",
+}
 MAX_DURATION = 900
 STEMS = {
     "bass": ("Bass", "bass"), "guitar": ("Guitar", "guitar"),
@@ -41,7 +44,7 @@ def normalize(source: Path, target: Path) -> None:
     try:
         subprocess.run(args, check=True, capture_output=True, timeout=120)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        raise ValueError("Could not read the file. Try a valid WAV, MP3, or FLAC.") from None
+        raise ValueError("Cannot decode this recording. Check that the file contains an audio track.") from None
     duration = sf.info(target).duration
     if not 0 < duration <= MAX_DURATION:
         raise ValueError("Choose audio that is 15 minutes or shorter.")

@@ -1,6 +1,7 @@
 [project]
 name = "music-analyzer"
-version = "0.2.0"
+version = "0.3.0"
+license = "MIT"
 description = "Local audio separation, transcription and score workspace"
 requires-python = ">=3.12,<3.13"
 dependencies = [

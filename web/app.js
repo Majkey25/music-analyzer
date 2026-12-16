@@ -2,10 +2,12 @@ import { beatGrid, clock, drumName, element, paintWave, parseTuning, pitchName }
 import { Transport } from "./transport.js";
 import { mountScore } from "./sheet.js";
 import { BeatClicks } from "./beat-clicks.js";
+import { setupAssistant } from "./assistant.js";
 
 const $ = id => document.getElementById(id);
 const presets = {
   bass: "E1 A1 D2 G2", "drop-f": "F0 C1 F1 Bb1", guitar: "E2 A2 D3 G3 B3 E4",
+  "drop-f-five": "F0 C1 F1 Bb1 Eb2", five: "B0 E1 A1 D2 G2",
   "drop-d": "D2 A2 D3 G3 B3 E4", seven: "B1 E2 A2 D3 G3 B3 E4",
 };
 const mode = () => $("instrument").value;
@@ -30,6 +32,19 @@ let moveSheetCursor;
 let followedElement, preparingPrint = false;
 const isSheet = () => view !== "roll";
 const drafts = new Map();
+let method = "local";
+const referenceAudio = () => track?.reference ?? track?.id;
+
+function chooseMethod(value) {
+  method = value;
+  for (const button of document.querySelectorAll("[data-method]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.method === method));
+  }
+  setupButtons();
+}
+for (const button of document.querySelectorAll("[data-method]")) {
+  button.onclick = () => chooseMethod(button.dataset.method);
+}
 
 function showError(error) {
   $("error").textContent = error instanceof Error ? error.message : String(error);
@@ -76,12 +91,16 @@ function setupButtons() {
   $("demo").hidden = Boolean(project?.tracks.length);
   $("close").disabled = busy;
   $("transcribe").disabled = busy || !isAudio;
-  $("transcribe").hidden = !isAudio;
+  $("transcribe").hidden = !isAudio || method !== "local";
+  $("assistant-start").disabled = busy || !track;
+  $("assistant-start").hidden = $("assistant-info").hidden = method !== "assistant";
+  $("import-answer").disabled = busy;
+  $("choose-instrument").textContent = method === "local" ? "Transcription settings" : "AI settings";
   $("separate").disabled = busy;
   $("separate").hidden = !project?.tracks.some(item => item.audio) || project.separated;
   $("monitor").disabled = $("apply-mix").disabled = busy;
   for (const button of $("practice-presets").querySelectorAll("button")) button.disabled = busy;
-  $("practice-notes").hidden = !isAudio || !hasNotes;
+  $("practice-notes").hidden = !(isAudio || track?.reference) || !hasNotes;
   $("first-note").disabled = !hasNotes;
   $("midi").disabled = $("xml").disabled = !hasNotes;
   $("pdf").disabled = !hasNotes || preparingPrint;
@@ -138,13 +157,22 @@ function showTrackList() {
     button.type = "button";
     button.dataset.track = item.id;
     button.setAttribute("aria-pressed", String(item.id === track?.id));
-    const kind = item.id === project.source ? "Source audio" : item.audio ? "Audio track" : "MIDI";
+    const kind = item.id === project.source ? "Source audio" : item.audio ? "Audio track" : item.method;
     const description = item.count == null ? kind : `${kind} · ${item.count} ${item.count === 1 ? "note" : "notes"}`;
-    button.append(element("span", item.title), element("small", description));
+    const glyph = item.id === project.source ? "wave" : ["guitar", "bass"].includes(item.mode)
+      ? "bass" : ["piano", "drums"].includes(item.mode) ? item.mode : "wave";
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const use = document.createElementNS(icon.namespaceURI, "use");
+    use.setAttribute("href", "/assets/icons.svg#" + glyph);
+    icon.setAttribute("class", "icon");
+    icon.setAttribute("aria-hidden", "true");
+    icon.append(use);
+    button.title = item.title + " · " + description;
+    button.append(icon, element("span", item.title), element("small", description, "sr-only"));
     button.disabled = busy;
     button.addEventListener("click", guarded(() => select(item.id, true)));
     li.append(button);
-    if (item.audio && project.separated && item !== project.tracks[0]) {
+    if (item.audio && project.separated && item.id !== project.source) {
       const link = element("a", "WAV", "stem-link");
       link.href = sourceURL(item.id) + "?download=1";
       link.setAttribute("aria-label", `Download ${item.title} as WAV`);
@@ -275,6 +303,11 @@ async function select(id, first = false) {
   monitorID++;
   const detail = await json(trackURL(id));
   if (revision !== selectID) return;
+  // Discard the previous editor before publishing the new track selection.
+  // Its handlers refer to the old notes until the waveform request completes.
+  refreshID++;
+  $("note-table").replaceChildren();
+  $("results").hidden = true;
   track = detail;
   scoreRequest?.abort();
   $("score-image").replaceChildren();
@@ -300,13 +333,14 @@ async function select(id, first = false) {
     $("offset").value = draft.offset;
     $("transpose").value = draft.transpose;
   } else {
+    if (detail.id === project.source && !detail.notes && detail.mode === "melody") detail.mode = "bass";
     setInstrument(detail.mode, detail.mode === "bass" ? (detail.method === "Demo" ? "drop-f" : "bass")
       : detail.mode === "guitar" ? "guitar" : "custom");
     $("offset").value = $("transpose").value = "0";
   }
   setupMonitorOptions();
-  $("monitor").value = detail.audio ? detail.id : project.source ?? "";
-  $("track-description").textContent = `Selected track: ${detail.title}${detail.method === "MIDI reference" ? " · MIDI reference" : ""}`;
+  $("monitor").value = detail.audio ? detail.id : detail.reference ?? project.source ?? "";
+  $("track-description").textContent = detail.id === project.source ? "Full mix" : detail.title;
   $("transcription-help").textContent = detail.audio
     ? "Choose an instrument to transcribe this track, or use notes from a matching MIDI part."
     : "This MIDI track has no notes to display.";
@@ -324,13 +358,14 @@ async function setMonitor(id, keep = false) {
   const revision = ++monitorID;
   let selected = null, url = null, mixedNotes = null;
   if (id === "@backing" || id === "@custom") {
-    const ids = id === "@backing" ? audioStems().filter(item => item.id !== track.id).map(item => item.id) : mixSelection;
+    const ids = id === "@backing" ? audioStems().filter(item => item.id !== referenceAudio()).map(item => item.id) : mixSelection;
     if (!ids?.length) throw Error("Select at least one audio track.");
     const result = await json(`/api/projects/${project.id}/practice`, post({ tracks: ids }));
     selected = { wave: result.wave };
     url = `/api/projects/${project.id}/practice/${result.key}`;
   } else if (id === "@all-midi" || id === "@backing-midi") {
-    const items = project.tracks.filter(item => item.count && (id !== "@backing-midi" || item.id !== track.id));
+    const items = project.tracks.filter(item => item.method === "MIDI" && item.count
+      && (id !== "@backing-midi" || item.id !== track.id));
     mixedNotes = ordered((await Promise.all(items.map(async item => {
       const source = item.id === track.id ? track : await json(trackURL(item.id));
       return playingNotes(source).map(note => ({ ...note, mode: drafts.get(item.id)?.mode ?? source.mode }));
@@ -393,7 +428,7 @@ function setupMidiActions() {
     if (busy || !track?.audio) return;
     const trackId = track.id, reference = $("reference-midi").value;
     if (!reference) return;
-    if (drafts.get(trackId)?.edited && !window.confirm("Replace edited notes with this MIDI part?")) return;
+    if (notes.length && !window.confirm("Replace the current notes with this MIDI part?")) return;
     if (strings()) {
       parseTuning($("tuning").value);
       if (!$("frets").reportValidity()) return;
@@ -420,15 +455,15 @@ function setupMidiActions() {
 function setupMonitorOptions() {
   const choices = project.tracks.filter(item => item.audio);
   const stems = audioStems();
-  const midiTracks = project.tracks.filter(item => item.count);
+  const midiTracks = project.tracks.filter(item => item.count && item.method === "MIDI");
   const options = [];
   if (project.source) options.push(new Option("Full mix", project.source));
   for (const item of stems) options.push(new Option(item.title, item.id));
   options.push(new Option("Play notes", ""));
-  if (stems.length > 1 && stems.some(item => item.id === track.id)) {
+  if (stems.length > 1 && stems.some(item => item.id === referenceAudio())) {
     options.push(new Option("Without this track", "@backing"));
   }
-  if (!choices.length && midiTracks.length > 1) {
+  if (!choices.length && midiTracks.length > 1 && track.method === "MIDI") {
     options.push(new Option("All MIDI tracks", "@all-midi"),
       new Option("Without this MIDI track", "@backing-midi"));
   }
@@ -444,7 +479,7 @@ function setupMonitorOptions() {
     const input = element("input");
     input.type = "checkbox";
     input.value = item.id;
-    input.checked = mixSelection ? mixSelection.includes(item.id) : item.id !== track.id;
+    input.checked = mixSelection ? mixSelection.includes(item.id) : item.id !== referenceAudio();
     const label = element("label");
     label.append(input, document.createTextNode(item.title));
     list.append(label);
@@ -452,7 +487,7 @@ function setupMonitorOptions() {
 }
 
 function presetSources() {
-  return [project.source ?? "@all-midi", track.audio ? track.id : "",
+  return [project.source ?? "@all-midi", track.audio ? track.id : track.reference ?? "",
     project.source ? "@backing" : "@backing-midi", ""];
 }
 
@@ -756,7 +791,9 @@ function editTable(items) {
 
 function rawIndex(draft, note) {
   const index = draft.raw.indexOf(note.raw);
-  return index >= 0 ? index : track.notes.indexOf(note.raw);
+  const resolved = index >= 0 ? index : track.notes?.indexOf(note.raw) ?? -1;
+  if (resolved < 0 || !draft.raw[resolved]) throw Error("The displayed notes changed. Select the note again.");
+  return resolved;
 }
 
 function scoreData(tab = false) {
@@ -829,7 +866,8 @@ function pager() {
   const current = pages[page];
   const label = $("page-label");
   label.textContent = isSheet() ? (sheetMeasures.length
-    ? `Bars ${sheetMeasures[0].number}–${sheetMeasures.at(-1).number}` : `${scorePage} / ${scoreCount}`)
+    ? sheetMeasures.length === 1 ? `Bar ${sheetMeasures[0].number}`
+      : `Bars ${sheetMeasures[0].number}–${sheetMeasures.at(-1).number}` : `${scorePage} / ${scoreCount}`)
     : current?.first ? `Bars ${current.first}–${current.last}` : "Before the first beat";
   label.title = isSheet() ? `Page ${scorePage} of ${scoreCount}` : "";
   $("previous").disabled = isSheet() ? scorePage <= 1 : page <= 0;
@@ -872,7 +910,7 @@ async function render(atCursor = false) {
   const unplaced = positions.filter(position => position === null).length;
   $("placement").textContent = view === "tab" ? unplaced
     ? `${tuning.length} strings / ${unplaced} notes with no playable position in this tuning or chord.`
-    : `${tuning.length} strings / suggested fingering` : "";
+    : `${tuning.length} strings · ${tuning.map(pitchName).join("  ")}` : "";
   editTable(items);
   pager();
   syncLoop();
@@ -895,7 +933,7 @@ function updatePlayButton(playing) {
 }
 
 function positionChanged(position, playing) {
-  $("time").textContent = clock(position);
+  $("time").textContent = clock(position) + " / " + clock(transport.duration);
   $("seek").value = position;
   updatePlayButton(playing);
   $("wave-head").style.left = `${100 * position / Math.max(.01, transport.duration)}%`;
@@ -1062,10 +1100,12 @@ function textTab() {
   return lines.join("\n");
 }
 
-const compactBacking = matchMedia("(max-width: 48rem)");
-function setBackingDefault() { $("backing-controls").open = !compactBacking.matches; }
-compactBacking.addEventListener("change", setBackingDefault);
-setBackingDefault();
+function toggleBacking(show) {
+  $("backing-controls").open = show;
+  $("backing-toggle").setAttribute("aria-expanded", String(show));
+}
+$("backing-toggle").onclick = () => toggleBacking(!$("backing-controls").open);
+matchMedia("(max-width: 48rem)").addEventListener("change", () => toggleBacking(false));
 function importDialog() { $("import-dialog").showModal(); }
 $("open").onclick = $("empty-open").onclick = importDialog;
 $("cancel-import").onclick = () => $("import-dialog").close();
@@ -1161,7 +1201,7 @@ $("separate").onclick = guarded(async () => {
 
 $("transcribe").onclick = guarded(async () => {
   const trackId = track.id, selected = mode();
-  if (drafts.get(trackId)?.edited && !window.confirm("Replace edited notes with a new transcription?")) return;
+  if (notes.length && !window.confirm("Replace the current notes with a new local transcription?")) return;
   const pitches = strings() ? parseTuning($("tuning").value) : [];
   if (strings() && !$("frets").reportValidity()) return;
   const minimum = pitches.length ? Math.min(...pitches) : selected === "piano" ? 21 : selected === "violin" ? 55 : 21;
@@ -1295,12 +1335,27 @@ for (const id of ["volume", "metronome-volume"]) {
   };
 }
 $("pdf").onclick = guarded(printScore);
-document.addEventListener("keydown", event => {
-  if (event.code !== "Space" || event.repeat || $("play").disabled || $("studio").hidden
-      || $("import-dialog").open || event.target.closest("button, input, select, textarea, summary, a, [role=button]")) return;
-  event.preventDefault();
-  $("play").click();
-});
+document.addEventListener("keydown", guarded(async event => {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+      $("play").disabled || $("studio").hidden || document.querySelector("dialog[open]") ||
+      event.target.closest("input, select, textarea, summary, a, [contenteditable]")) return;
+  if (event.code === "Space") {
+    if (event.target.closest("button, [role=button]") && event.target.matches(":focus-visible")) return;
+    event.preventDefault();
+    if (!event.repeat) $("play").click();
+  } else if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
+    event.preventDefault();
+    const forward = event.key === "ArrowRight";
+    const steps = event.shiftKey ? beats : bars;
+    const here = transport.position;
+    const to = forward ? steps.find(t => t.time > here + .02) : steps.findLast(t => t.time < here - .02);
+    transport.seek(to?.time ?? (forward ? transport.duration : 0));
+    page = pageFor(transport.position);
+    if (isSheet() && sheetMeasures.some(m => transport.position >= m.start && transport.position < m.end)) {
+      editTable(localNotes(pages[page]));
+    } else await render(true);
+  }
+}));
 function setSpeed(value) {
   transport.rate(value);
   for (const button of $("speed").querySelectorAll("button")) {
@@ -1383,5 +1438,42 @@ new ResizeObserver(([entry]) => {
     }, 150);
   }
 }).observe($("results"));
+setupAssistant({
+  request: (url, data) => json(url, post(data)),
+  download,
+  context() {
+    if (busy || !track) throw Error("Wait for the selected track to load.");
+    if (strings() && !$("frets").reportValidity()) throw Error("Check the fret count.");
+    const config = { version: 1, instrument: mode(), tempo: rhythm.tempo, meter: rhythm.meter, phase: rhythm.phase };
+    if (strings()) Object.assign(config, { tuning: parseTuning($("tuning").value), frets: Number($("frets").value) });
+    const source = track.audio ? track.id : track.reference ?? project.source;
+    const draft = serialNotes(notes).map((note, i) => {
+      const position = positions[i];
+      if (config.tuning && position && config.tuning[position.string] + position.fret === note.pitch) {
+        return { ...note, string: position.string + 1, fret: position.fret };
+      }
+      return note;
+    });
+    transport.pause();
+    return { target: track.id, config, notes: draft, audio: source ? sourceURL(source) + "?download=1" : null,
+      duration: track.wave?.duration ?? (source && monitor?.id === source ? audioWave?.duration : null) };
+  },
+  async apply(data, target) {
+    if (!target) {
+      await loadProject(await json("/api/assistant/new", post(data)));
+    } else {
+      if (track.id !== target || busy) throw Error("Select the original track and try again.");
+      busyStatus(true, "Adding transcription.");
+      try {
+        project = await json(`/api/projects/${project.id}/assistant`, post({ ...data, target }));
+        changedSession = true;
+        downloadRequested = false;
+        await select(project.active, true);
+      } finally { busyStatus(false); showTrackList(); }
+    }
+    changedSession = true;
+    chooseMethod("local");
+  },
+});
 setupMidiActions();
 setupButtons();

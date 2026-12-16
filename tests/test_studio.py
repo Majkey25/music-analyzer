@@ -176,6 +176,57 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(state["status"], "ready", state["message"])
         return state
 
+    def test_assisted_take_is_additive_and_keeps_fret_choices_after_restore(self):
+        project = self.wait_for(self.client.post("/api/demo"))
+        base = f"/api/projects/{project['id']}"
+        original = next(t["id"] for t in project["tracks"] if t["mode"] == "bass")
+        before = self.client.get(f"{base}/tracks/{original}").get_json()
+        answer = {
+            "target": original, "instrument": "bass", "version": 1, "frets": 24,
+            "tuning": [17, 24, 29, 34, 39], "notes": [
+                {"start": .5, "end": 1, "string": 3, "fret": 0, "slideIn": "up"},
+                {"start": 0, "end": .5, "string": 2, "fret": 5, "head": "ghost"},
+            ],
+        }
+        preview = self.client.post("/api/assistant/preview", json=answer).get_json()
+        self.assertEqual(preview["setup"]["preferred"], [1, 2])
+        self.assertEqual(self.client.get(base).get_json()["tracks"], project["tracks"])
+        added = self.client.post(f"{base}/assistant", json=answer)
+        self.assertEqual(added.status_code, 201)
+        active = added.get_json()["active"]
+        self.assertNotEqual(active, original)
+        self.assertEqual(before, self.client.get(f"{base}/tracks/{original}").get_json())
+        self.wait_for(self.client.post(f"{base}/save", json={
+            "active": active, "edits": {}, "tempo": project["tempo"], "meter": project["meter"], "phase": 0,
+        }))
+        with self.client.get(f"{base}/download") as download:
+            restored = self.wait_for(self.client.post("/api/restore", data={
+                "project": (BytesIO(download.data), "saved.zip"),
+            }))
+        part = self.client.get(f"/api/projects/{restored['id']}/tracks/{active}").get_json()
+        self.assertEqual(part["reference"], original)
+        self.assertEqual(part["setup"], preview["setup"])
+        self.assertEqual([n["pitch"] for n in part["notes"]], [29, 29])
+        self.assertEqual(part["notes"][0]["head"], "ghost")
+        self.assertEqual(part["notes"][1]["slideIn"], "up")
+
+    def test_assistant_rejects_bad_notes_without_creating_a_session(self):
+        base = {
+            "version": 1, "instrument": "bass", "tuning": [17, 24], "frets": 24,
+            "tempo": [{"time": 0, "bpm": 120}],
+            "meter": [{"time": 0, "numerator": 4, "denominator": 4}],
+        }
+        row = {"start": 0, "end": .5, "string": 1, "fret": 0}
+        for change in ({"pitch": 29}, {"string": 0}, {"fret": 25}, {"end": 0}, {"velocity": True},
+                       {"string": 3}, {"head": "fake"}, {"start": "0"}):
+            rejected = self.client.post("/api/assistant/new", json={**base, "notes": [{**row, **change}]})
+            self.assertEqual(rejected.status_code, 400, rejected.get_json())
+        overlap = self.client.post("/api/assistant/new", json={**base, "notes": [row, row]})
+        self.assertEqual(overlap.status_code, 400)
+        added = self.client.post("/api/assistant/new", json={**base, "notes": [row]})
+        self.assertEqual(added.status_code, 201)
+        self.assertEqual(added.get_json()["status"], "ready")
+
     def test_add_midi_and_use_it_on_an_existing_audio_track(self):
         session = self.wait_for(self.client.post("/api/demo"))
         base = f"/api/projects/{session['id']}"

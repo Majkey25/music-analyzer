@@ -1,5 +1,6 @@
 """Run with Playwright Chromium installed; all fixtures are synthetic."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -53,6 +54,8 @@ def run() -> None:
             expect(page.locator("#score-image")).to_have_css("background-color", "rgb(25, 30, 38)")
             theme.select_option("light")
             expect(page.locator("#score-image")).to_have_css("background-color", "rgb(255, 255, 255)")
+            page.locator("#backing-toggle").click()
+            expect(page.locator("#backing-toggle")).to_have_attribute("aria-expanded", "true")
             expect(page.locator("#follow")).to_be_checked()
             expect(page.locator("#count-in")).to_be_checked()
             expect(page.locator("#metronome")).not_to_be_checked()
@@ -196,6 +199,38 @@ def run() -> None:
             assert adopted.value.status == 200
             expect(page.locator("#tracks").get_by_role("button", name="Drop F bass")).to_contain_text("1 note")
             expect(page.locator("#score-image #n0-0 text")).to_have_text("(4)")
+            page.locator('.settings [data-method="assistant"]').click()
+            page.locator("#assistant-start").click()
+            prompt = page.locator("#assistant-prompt").input_value()
+            reply = json.loads(prompt.splitlines()[-1])
+            assert reply["instrument"] == "bass"
+            assert reply["tuning"] == [17, 24, 29, 34, 38]
+            assert "Reference bass" not in prompt
+            page.locator("#assistant-answer").fill("unfinished {")
+            page.locator("#assistant-review").click()
+            expect(page.locator("#assistant-message")).to_contain_text("complete JSON")
+            expect(page.locator("#assistant-apply")).to_be_disabled()
+            reply["notes"] = [{"start": 0, "end": 0.5, "string": 3, "fret": 0, "head": "ghost"}]
+            page.locator("#assistant-answer").fill("```json\n" + json.dumps(reply) + "\n```")
+            page.locator("#assistant-review").click()
+            expect(page.locator("#assistant-preview")).to_contain_text("F1 (S3, fret 0)")
+            page.locator("#assistant-answer").fill("{}")
+            expect(page.locator("#assistant-apply")).to_be_disabled()
+            page.locator("#assistant-file").set_input_files({
+                "name": "take.json", "mimeType": "application/json", "buffer": json.dumps(reply).encode(),
+            })
+            page.locator("#assistant-apply").click()
+            expect(page.locator("#assistant-dialog")).not_to_be_visible()
+            expect(tracks.locator('[aria-pressed="true"]')).to_contain_text("AI take 1")
+            expect(page.locator("#score-image #n0-0 text")).to_have_text("(0)")
+            page.locator("#backing-toggle").click()
+            expect(page.locator("#practice-solo")).to_have_attribute("aria-pressed", "true")
+            page.locator("#practice-backing").click()
+            expect(page.locator("#practice-backing")).to_have_attribute("aria-pressed", "true")
+            tracks.get_by_role("button", name="Drop F bass").click()
+            expect(page.locator("#score-image #n0-0 text")).to_have_text("(4)")
+            expect(page.locator("#tuning")).to_have_value("F0 C1 F1 B♭1 D2")
+            assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
             assert not errors, errors
         finally:
             browser.close()

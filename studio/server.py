@@ -65,12 +65,13 @@ class Track:
     notes: list[Note] | None = None
     method: str = ""
     setup: Setup | None = None
+    reference: str | None = None
     id: str = field(default_factory=lambda: uuid4().hex)
 
     def summary(self) -> dict[str, str | bool | int | None]:
         return {
             "id": self.id, "title": self.title, "mode": self.mode,
-            "audio": self.path is not None, "method": self.method,
+            "audio": self.path is not None, "method": self.method, "reference": self.reference,
             "count": None if self.notes is None else len(self.notes),
         }
 
@@ -222,7 +223,7 @@ def project_bytes(project: Project, data: dict[str, object]) -> tuple[dict[str, 
             setup = None if "notes" in changed else track.setup
         tracks.append({
             "id": track.id, "title": track.title, "mode": mode, "method": track.method,
-            "notes": notes, "setup": setup,
+            "notes": notes, "setup": setup, "reference": track.reference,
         })
         if track.path is not None:
             media[track.id] = track.path
@@ -259,7 +260,10 @@ def hydrate(project: Project, manifest: dict[str, object], media: dict[str, Path
         notes = parse_notes(row["notes"]) if row.get("notes") is not None else None
         path = media.get(key)
         setup = parse_setup(row["setup"], len(notes or [])) if row.get("setup") is not None else None
-        tracks.append(Track(label, instrument(row.get("mode")), path=path,
+        reference = identity(row["reference"]) if row.get("reference") is not None else None
+        if reference and (path or reference not in media):
+            raise ValueError("The reference audio for a transcription is missing.")
+        tracks.append(Track(label, instrument(row.get("mode")), path=path, reference=reference,
                             wave=audio.waveform(path) if path else None, notes=notes,
                             method=method[:24], setup=setup, id=key))
     source = identity(manifest["source"]) if manifest.get("source") is not None else None
@@ -336,9 +340,50 @@ def parse_grid(data: Mapping[str, object]) -> tuple[list[Tempo], list[Meter]]:
     return tempo, meter
 
 
+def read_assisted_track(data: dict[str, object]) -> Track:
+    """Convert the exchange format (1 = lowest string) to internal note and string indices."""
+    integer(data.get("version"), 1, 1, "Tab format version")
+    mode = instrument(data.get("instrument"))
+    rows = data.get("notes")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_NOTES:
+        raise ValueError(f"Include between 1 and {MAX_NOTES} notes.")
+    strings = mode in {"guitar", "bass"}
+    tuning = parse_tuning(data.get("tuning")) if strings else []
+    frets = integer(data.get("frets", 24), 1, 48, "Fret count") if strings else 0
+    prepared = []
+    preferred: list[int | None] = []
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise BadRequest(f"Note {i} must be an object.")
+        note = {"velocity": 90, **row}
+        string = None
+        if strings and ("string" in note or "fret" in note):
+            string = integer(note.get("string"), 1, len(tuning), f"Note {i} string") - 1
+            fret = integer(note.get("fret"), 0, frets, f"Note {i} fret")
+            pitch = tuning[string] + fret
+            if note.setdefault("pitch", pitch) != pitch:
+                raise ValueError(f"Note {i} has a pitch that disagrees with its string and fret.")
+        elif not strings and any(k in note for k in ("string", "fret", "head", "slideIn", "palmMute")):
+            raise ValueError(f"Note {i} has guitar or bass markings on a non-fretted part.")
+        prepared.append(note)
+        preferred.append(string)
+    pairs = sorted(zip(parse_notes(prepared), preferred), key=lambda p: (p[0]["start"], p[0]["pitch"]))
+    notes = [p[0] for p in pairs]
+    track = Track(f"{mode.title()} · AI take", mode, notes=notes, method="AI assistant")
+    if strings:
+        preferred = [p[1] for p in pairs]
+        positions = fingering(notes, tuning, frets, mode == "bass", preferred)
+        if None in positions:
+            i = positions.index(None)
+            raise ValueError(f"Cannot place the note at {notes[i]['start']:.3f} s. "
+                             "Check the tuning, fret range and overlapping notes on the same string.")
+        track.setup = {"tuning": tuning, "frets": frets, "preferred": preferred}
+    return track
+
+
 def create_app(root: Path) -> Flask:
     app = Flask(__name__, static_folder=str(WEB), static_url_path="/assets")
-    app.config.update(MAX_CONTENT_LENGTH=256 * 1024 * 1024, MAX_FORM_PARTS=8,
+    app.config.update(MAX_CONTENT_LENGTH=512 * 1024 * 1024, MAX_FORM_PARTS=8,
                       TRUSTED_HOSTS=["127.0.0.1", "localhost", "[::1]"])
     projects: dict[str, Project] = {}
     lock = Lock()
@@ -500,7 +545,7 @@ def create_app(root: Path) -> Flask:
             ext = Path(name.lower()).suffix
             key = "midi" if ext in {".mid", ".midi"} else "audio"
             if key in files or (key == "audio" and ext not in audio.AUDIO_FORMATS):
-                raise ValueError("Choose up to one WAV, MP3 or FLAC file and one MIDI file.")
+                raise ValueError("Choose one audio or video recording, optionally with one MIDI file.")
             files[key] = (clip, ext, name)
         title = Path(next(iter(files.values()))[2]).stem[:160]
         with lock:
@@ -552,6 +597,41 @@ def create_app(root: Path) -> Flask:
         with lock:
             run(project, load)
             return snapshot(project), 202
+
+    @app.post("/api/assistant/preview")
+    @app.post("/api/assistant/new")
+    @app.post("/api/projects/<id>/assistant")
+    def assistant(id: str | None = None):
+        data = payload()
+        take = read_assisted_track(data)
+        notes = take.notes or []
+        if request.path.endswith("/preview"):
+            return jsonify(instrument=take.mode, count=len(notes), setup=take.setup,
+                           start=notes[0]["start"], end=max(note["end"] for note in notes),
+                           sample=notes[:6])
+        with lock:
+            if id is None:
+                tempo, meter = parse_grid(data)
+                phase = number(data.get("phase", 0), 0, 3600, "First beat")
+                project = create_project("Imported transcription")
+                project.tempo, project.meter, project.phase = tempo, meter, phase
+                project.status, project.message, project.timing = "ready", "", "Imported rhythm"
+            else:
+                project = lookup(id)
+                ensure_idle(project)
+                reserve = 6 if project.source and not project.separated else 0
+                if len(project.tracks) >= MAX_TRACKS - reserve:
+                    raise ValueError("The session has too many tracks.")
+                original = track_for(project, identity(data.get("target")))
+                take.reference = original.id if original.path else original.reference or project.source
+                if take.reference:
+                    wave = track_for(project, take.reference).wave
+                    if wave and max(note["end"] for note in notes) > wave.duration + .05:
+                        raise ValueError("The notes extend past the recording. Use seconds from the start of the file.")
+            take.title += f" {1 + sum(t.method == take.method for t in project.tracks)}"
+            project.tracks.append(take)
+            project.active_track = take.id
+            return snapshot(project), 201
 
     @app.post("/api/projects/<id>/midi")
     def import_midi(id: str):
@@ -897,8 +977,8 @@ def create_app(root: Path) -> Flask:
             toolkit.setResourcePath(str(package_files("verovio").joinpath("data")))
             engraving.toolkit = toolkit
         printing = kind == "print"
-        width = 2150 if printing else integer(data.get("width", 1600), 720 if tablature else 900, 2700, "Score width")
-        toolkit.setOptions({"pageWidth": width, "pageHeight": 1300 if printing else 1050, "scale": 46,
+        width = 1940 if printing else integer(data.get("width", 1600), 720 if tablature else 900, 2700, "Score width")
+        toolkit.setOptions({"pageWidth": width, "pageHeight": 2490 if printing else 1050, "scale": 46,
                             "header": "none", "footer": "none", "adjustPageHeight": not printing,
                             "breaks": "auto", "breaksNoWidow": True, "mnumInterval": 1, "minLastJustification": .35,
                             "pageMarginLeft": 85, "pageMarginRight": 65})

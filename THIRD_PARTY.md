@@ -21,6 +21,5 @@ The Music Analyzer source ZIP contains no dependency binaries or model weights. 
 | Mido | MIDI import and export | [MIT](https://pypi.org/project/mido/1.3.3/) |
 | SoundFile | Audio I/O through libsndfile | [BSD-3-Clause](https://pypi.org/project/soundfile/0.14.0/) |
 | ONNX Runtime | Basic Pitch model inference | [MIT](https://pypi.org/project/onnxruntime/1.32.0/) |
-| Setuptools | Compatibility for Basic Pitch’s dependencies | [MIT](https://pypi.org/project/setuptools/81.0.0/) |
 
 NumPy and SciPy support signal processing. The optional separator uses PyTorch and torchaudio. For transitive dependencies and native libraries included in wheels, consult the license files and notices supplied with each installed package. [Runtime requirements](pyproject.toml) | [Resolved versions and package sources](uv.lock)

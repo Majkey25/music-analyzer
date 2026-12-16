@@ -9,4 +9,14 @@
   <symbol id="open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v2M3 7v11a1 1 0 0 0 1 1h15l3-8H7l-4 8"/></symbol>
   <symbol id="save" viewBox="0 0 24 24"><path d="M5 4h12l3 3v13H4V4zm3 0v6h8V4m-8 16v-6h8v6"/></symbol>
   <symbol id="download" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 16v4h14v-4"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h5m5 0h8"/><circle cx="8.5" cy="6" r="2"/><circle cx="15.5" cy="12" r="2"/><circle cx="10.5" cy="18" r="2"/></symbol>
+  <symbol id="wave" viewBox="0 0 24 24"><path d="M2 11v2m4-6v10M10 3v18m4-15v12m4-9v6m4-4v2"/></symbol>
+  <symbol id="piano" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M9 4v16m6-16v16M7 5v8h2m6 0h2V5"/></symbol>
+  <symbol id="drums" viewBox="0 0 24 24"><ellipse cx="12" cy="10" rx="9" ry="3"/><path d="M3 10v8q9 6 18 0v-8M7 13v6m10-6v6M3 2l8 3m10-3-7 3"/></symbol>
+  <symbol id="bass" viewBox="0 0 24 24"><path d="m3 20 9-9 1-4 6-5 3 3-4 6-4 1-9 10M13 6l-2-2m5-1-1-2m5 9 2 2m-5 0 2 2"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 13h6m-6 4h6"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM8 9h8m-8 4h5"/></symbol>
 </svg>
