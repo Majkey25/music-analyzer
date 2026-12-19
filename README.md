@@ -113,6 +113,10 @@ The core tests cover MIDI timing and sustain, rhythm, string assignment, drums, 
 
 Track separation uses [HTDemucs 6s](https://github.com/facebookresearch/demucs) through [demucs-infer](https://github.com/openmirlab/demucs-infer). Pitched instrument transcription uses [Spotify Basic Pitch](https://github.com/spotify/basic-pitch) with ONNX Runtime. Bass and drums use dedicated analyzers. [Verovio](https://www.verovio.org/) renders scores, and [librosa](https://librosa.org/) estimates tempo and beat positions.
 
+## Contributing
+
+Anyone can contribute. See [Contributing](CONTRIBUTING.md) for the fork-and-PR process and how to check your change.
+
 ## License
 
 Music Analyzer is open source under the [MIT License](LICENSE). The license covers the application code. Libraries, tools, and model weights have [their own terms](THIRD_PARTY.md). See the [changelog](CHANGELOG.md) for release history.
